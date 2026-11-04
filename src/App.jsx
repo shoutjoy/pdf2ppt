@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Layout, X, AlertCircle } from 'lucide-react';
 import { APP_VERSION } from './constants';
@@ -54,6 +54,7 @@ function AppContent() {
   const {
     status,
     progress,
+    exportProgress,
     error,
     setStatus,
     setError,
@@ -70,6 +71,23 @@ function AppContent() {
   } = useApp();
   const { loadPTIFromIndexedDB } = usePTI();
   useLibraryScripts();
+
+  useEffect(() => {
+    if (!isSlideshowActive || displayedSlides.length === 0) return;
+    const handleKeyDown = (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setSlideshowSlideIdx((index) => Math.max(0, index - 1));
+      } else if (event.key === 'ArrowRight' || event.code === 'Space' || event.key === ' ') {
+        // Prevent scrolling and a second navigation from a focused button's click.
+        event.preventDefault();
+        setSlideshowSlideIdx((index) => Math.min(displayedSlides.length - 1, index + 1));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isSlideshowActive, displayedSlides.length, setSlideshowSlideIdx]);
 
   return (
     <div className="min-h-screen bg-slate-100 p-2 sm:p-4 md:p-6 font-sans text-slate-900 select-none flex flex-col overflow-x-hidden">
@@ -208,7 +226,13 @@ function AppContent() {
               {progress}%
             </div>
           </div>
-          <p className="text-lg font-black text-slate-700">처리 중...</p>
+          <p className="text-lg font-black text-slate-700">{exportProgress ? `${exportProgress.label} 내보내는 중` : '처리 중...'}</p>
+          <div className="mt-4 w-full max-w-md px-4">
+            <div role="progressbar" aria-label={exportProgress?.label || 'PDF 변환'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} className="h-3 overflow-hidden rounded-full bg-slate-200">
+              <div className="h-full rounded-full bg-indigo-600 transition-[width] duration-200" style={{ width: `${progress}%` }} />
+            </div>
+            <p aria-live="polite" className="mt-3 text-center text-sm text-slate-500">{exportProgress?.detail || `${progress}% 완료`}</p>
+          </div>
         </div>
       )}
       {status === 'preview' && <EditorView />}
@@ -221,9 +245,8 @@ function AppContent() {
             <p className="text-slate-500 mb-8">{error}</p>
             <button
               onClick={() => {
-                setStatus('idle');
+                setStatus(slides.length > 0 ? 'preview' : 'idle');
                 setError(null);
-                setSlides([]);
               }}
               className="w-full bg-red-600 text-white py-4 rounded-2xl font-black"
             >

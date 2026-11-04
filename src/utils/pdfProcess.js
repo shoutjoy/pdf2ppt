@@ -5,7 +5,11 @@
  * @param {(percent: number) => void} onProgress
  * @returns {Promise<Array<{ baseImage: string, width: number, height: number, elements: Array, sourceFileId?: string }>>}
  */
+import { loadLibrary } from './loadLibrary';
+import { LIB_SCRIPTS } from '../constants';
+
 export async function pdfToSlides(file, maskSettings = {}, onProgress = () => {}) {
+  await loadLibrary(LIB_SCRIPTS[0], () => Boolean(window['pdfjs-dist/build/pdf']));
   const pdfjsLib = window['pdfjs-dist/build/pdf'];
   if (!pdfjsLib) throw new Error('PDF.js가 로드되지 않았습니다.');
   pdfjsLib.GlobalWorkerOptions.workerSrc =

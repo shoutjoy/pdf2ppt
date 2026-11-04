@@ -1,18 +1,9 @@
 import { useEffect } from 'react';
 import { LIB_SCRIPTS } from '../constants';
+import { loadLibrary } from '../utils/loadLibrary';
 
 export function useLibraryScripts() {
   useEffect(() => {
-    const loadScripts = async () => {
-      for (const src of LIB_SCRIPTS) {
-        if (!document.querySelector(`script[src="${src}"]`)) {
-          const script = document.createElement('script');
-          script.src = src;
-          script.async = true;
-          document.head.appendChild(script);
-        }
-      }
-    };
-    loadScripts();
+    LIB_SCRIPTS.forEach((src) => { loadLibrary(src).catch(() => {}); });
   }, []);
 }

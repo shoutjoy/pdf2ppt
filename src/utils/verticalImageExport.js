@@ -293,7 +293,7 @@ async function drawSlideElements(ctx, slide, dx, dy, dw, dh) {
   }
 }
 
-export async function exportSlidesToVerticalImage(slides, baseFileName = `Vertical_Image_${Date.now()}`) {
+export async function exportSlidesToVerticalImage(slides, baseFileName = `Vertical_Image_${Date.now()}`, onProgress = () => {}) {
   if (!slides?.length) throw new Error('저장할 슬라이드가 없습니다.');
 
   const baseName = baseFileName.replace(/\.png$/i, '');
@@ -310,6 +310,8 @@ export async function exportSlidesToVerticalImage(slides, baseFileName = `Vertic
     const { sw, sh, dw, dh } = scaledHeightForSlide(slide, img);
     heights.push(dh);
     images.push({ img, sw, sh, dw, dh, slide });
+    onProgress((images.length / slides.length) * 25, `이미지 준비 ${images.length}/${slides.length}`);
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   const chunkRanges = buildHeightChunks(slides, heights);
@@ -339,8 +341,11 @@ export async function exportSlidesToVerticalImage(slides, baseFileName = `Vertic
       ctx.drawImage(img, 0, 0, sw, sh, dx, dy, dw, dh);
       await drawSlideElements(ctx, slide, dx, dy, dw, dh);
       y += dh;
+      onProgress(25 + ((i + 1) / slides.length) * 70, `슬라이드 합성 ${i + 1}/${slides.length}`);
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
 
+    onProgress(25 + (end / slides.length) * 70, `PNG 파일 생성 ${c + 1}/${totalChunks}`);
     await new Promise((resolve, reject) => {
       canvas.toBlob(
         (blob) => {
@@ -360,8 +365,12 @@ export async function exportSlidesToVerticalImage(slides, baseFileName = `Vertic
       );
     });
 
+    canvas.width = 0;
+    canvas.height = 0;
+    onProgress(25 + (end / slides.length) * 70, `이미지 저장 ${c + 1}/${totalChunks}`);
     if (c < chunkRanges.length - 1) {
       await new Promise((r) => setTimeout(r, 150));
     }
   }
+  onProgress(100, '세로 이미지 생성 완료');
 }

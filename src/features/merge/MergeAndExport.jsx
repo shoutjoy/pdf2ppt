@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { pdfToSlides } from '../../utils/pdfProcess';
+import { useConvert } from '../../hooks/useConvert';
 import { exportSlidesToPptx } from '../../utils/pptxExport';
 import { exportSlidesToPdf } from '../../utils/pdfExport';
 import {
@@ -12,62 +12,15 @@ import {
 export function MergeAndExport() {
   const {
     uploadedFiles,
-    slides,
     displayedSlides,
-    setSlides,
     setStatus,
-    setProgress,
     setError,
     addLog,
     status,
     progress,
-    maskSettings,
-    setCurrentSlideIdx,
-    setVersionHistory,
   } = useApp();
 
-  const runConvert = async () => {
-    if (uploadedFiles.length === 0) {
-      setError('먼저 PDF 파일을 추가해 주세요.');
-      return;
-    }
-    try {
-      setStatus('processing');
-      setProgress(0);
-      addLog('다중 PDF 변환 시작 (순서대로 병합)...');
-      const allSlides = [];
-      const totalFiles = uploadedFiles.length;
-      let doneFiles = 0;
-      for (const entry of uploadedFiles) {
-        const slideList = await pdfToSlides(
-          entry.file,
-          maskSettings,
-          (p) => setProgress(Math.round((doneFiles / totalFiles) * 100 + (p / totalFiles)))
-        );
-        slideList.forEach((s) => {
-          allSlides.push({ ...s, sourceFileId: entry.id });
-        });
-        doneFiles += 1;
-      }
-      setSlides(allSlides);
-      setVersionHistory([
-        {
-          version: 'V1.0',
-          slides: JSON.parse(JSON.stringify(allSlides)),
-          timestamp: new Date().toLocaleTimeString(),
-          memo: '초기 변환',
-        },
-      ]);
-      setCurrentSlideIdx(0);
-      setStatus('preview');
-      setProgress(100);
-      addLog(`병합 완료: 총 ${allSlides.length}장 슬라이드`);
-    } catch (err) {
-      setError('PDF 처리 실패: ' + err.message);
-      setStatus('error');
-      addLog('오류: ' + err.message);
-    }
-  };
+  const { runConvert } = useConvert();
 
   const handleExportPptx = async () => {
     if (displayedSlides.length === 0) {
@@ -147,7 +100,7 @@ export function MergeAndExport() {
         className="flex items-center gap-2 bg-slate-600 text-white px-4 py-2 rounded-xl text-sm font-bold hover:bg-slate-700 disabled:opacity-50"
       >
         <FileDown size={18} />
-        PDF 저장
+        PDF병합
       </button>
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState, useMemo, useEffect } from 'react';
 import {
   Save,
   FolderOpen,
@@ -25,16 +25,23 @@ import { exportSlidesToZipImage } from '../utils/zipImageExport';
 
 export function PreviewHeader() {
   const fileInputRef = useRef(null);
+  const verticalDialogRef = useRef(null);
+  const [showVerticalDialog, setShowVerticalDialog] = useState(false);
+  const [verticalSourceId, setVerticalSourceId] = useState(null);
   const {
     status,
     projectName,
     setProjectName,
     setStatus,
+    setProgress,
+    setExportProgress,
     setSlides,
     setUploadedFiles,
     setSourceOrder,
     setSelectedSourceIds,
     slides,
+    uploadedFiles,
+    sourceOrder,
     displayedSlides,
     addLog,
     setError,
@@ -52,32 +59,70 @@ export function PreviewHeader() {
   } = usePTI();
   const { saveVersion } = useEditorActions();
 
-  const handleExportPptx = () => {
-    if (displayedSlides.length === 0) {
-      addLog('저장할 슬라이드가 없습니다.');
-      return;
-    }
-    addLog('PPTX 생성 중... (백그라운드)');
-    exportSlidesToPptx(displayedSlides, `Slide_Master_${Date.now()}.pptx`)
-      .then(() => addLog('PPTX 다운로드 완료.'))
-      .catch((err) => addLog(`PPTX 오류: ${err.message}`));
+  const verticalSources = useMemo(() => {
+    const groups = new Map();
+    slides.forEach((slide) => {
+      const id = slide.sourceFileId ?? null;
+      if (!groups.has(id)) {
+        groups.set(id, {
+          id,
+          name: uploadedFiles.find((file) => file.id === id)?.name ||
+            (id == null ? '현재 프로젝트 슬라이드' : '불러온 PDF'),
+          slides: [],
+        });
+      }
+      groups.get(id).slides.push(slide);
+    });
+    const orderedIds = [...sourceOrder, ...groups.keys()];
+    return [...new Set(orderedIds)].filter((id) => groups.has(id)).map((id) => groups.get(id));
+  }, [slides, uploadedFiles, sourceOrder]);
+
+  useEffect(() => {
+    if (showVerticalDialog) verticalDialogRef.current?.showModal();
+  }, [showVerticalDialog]);
+
+  const openVerticalDialog = () => {
+    const currentSourceId = displayedSlides[currentSlideIdx]?.sourceFileId ?? null;
+    const source = verticalSources.find((entry) => entry.id === currentSourceId) || verticalSources[0];
+    if (!source) return;
+    setVerticalSourceId(source.id);
+    setShowVerticalDialog(true);
   };
 
-  const handleExportPdf = async () => {
-    if (displayedSlides.length === 0) {
-      addLog('저장할 슬라이드가 없습니다.');
-      return;
-    }
+  const runExport = async (label, exportTask) => {
+    setError(null);
+    setProgress(0);
+    setExportProgress({ label, detail: '준비 중...' });
+    setStatus('processing');
+    const onProgress = (percent, detail) => {
+      setProgress(Math.round(percent));
+      setExportProgress({ label, detail });
+    };
     try {
-      setStatus('processing');
-      addLog(`올려진 슬라이드 ${displayedSlides.length}개를 하나의 PDF로 묶는 중...`);
-      await exportSlidesToPdf(displayedSlides, `Slide_Export_${Date.now()}.pdf`);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await exportTask(onProgress);
+      onProgress(100, '파일 생성 완료 · 다운로드 요청됨');
+      await new Promise((resolve) => setTimeout(resolve, 250));
       setStatus('preview');
-      addLog(`PDF 다운로드 완료. (${displayedSlides.length}페이지 순서대로 저장)`);
+      addLog(`${label} 파일 생성 완료.`);
     } catch (err) {
       setError(err.message);
       setStatus('error');
+    } finally {
+      setExportProgress(null);
     }
+  };
+
+  const handleExportPptx = () => {
+    if (!displayedSlides.length) return;
+    return runExport('PPTX', (onProgress) =>
+      exportSlidesToPptx(displayedSlides, `Slide_Master_${Date.now()}.pptx`, onProgress));
+  };
+
+  const handleExportPdf = () => {
+    if (!displayedSlides.length) return;
+    return runExport('PDF병합', (onProgress) =>
+      exportSlidesToPdf(displayedSlides, `Slide_Export_${Date.now()}.pdf`, onProgress));
   };
 
   const startSlideshow = () => {
@@ -87,37 +132,18 @@ export function PreviewHeader() {
   };
 
   const handleExportVerticalImage = async () => {
-    if (displayedSlides.length === 0) {
-      addLog('저장할 슬라이드가 없습니다.');
-      return;
-    }
-    try {
-      setStatus('processing');
-      addLog('세로 이미지 생성 중...');
-      await exportSlidesToVerticalImage(displayedSlides, `Vertical_Image_${Date.now()}.png`);
-      setStatus('preview');
-      addLog('세로 이미지 다운로드 완료.');
-    } catch (err) {
-      setError(err.message);
-      setStatus('error');
-    }
+    const source = verticalSources.find((entry) => entry.id === verticalSourceId);
+    if (!source?.slides.length) return;
+    setShowVerticalDialog(false);
+    const baseName = source.name.replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    return runExport('세로이미지제작', (onProgress) =>
+      exportSlidesToVerticalImage(source.slides, `${baseName}_세로이미지_${Date.now()}.png`, onProgress));
   };
 
-  const handleExportZipImage = async () => {
-    if (displayedSlides.length === 0) {
-      addLog('저장할 슬라이드가 없습니다.');
-      return;
-    }
-    try {
-      setStatus('processing');
-      addLog('ZIP 이미지 생성 중...');
-      await exportSlidesToZipImage(displayedSlides, `Images_${Date.now()}`);
-      setStatus('preview');
-      addLog('ZIP 이미지 다운로드 완료.');
-    } catch (err) {
-      setError(err.message);
-      setStatus('error');
-    }
+  const handleExportZipImage = () => {
+    if (!displayedSlides.length) return;
+    return runExport('ZIP이미지', (onProgress) =>
+      exportSlidesToZipImage(displayedSlides, `Images_${Date.now()}`, onProgress));
   };
 
   const reset = () => {
@@ -136,6 +162,38 @@ export function PreviewHeader() {
 
   return (
     <div className="flex gap-2 flex-wrap items-center justify-end">
+      {showVerticalDialog && (
+        <dialog
+          ref={verticalDialogRef}
+          onCancel={() => setShowVerticalDialog(false)}
+          onClose={() => setShowVerticalDialog(false)}
+          aria-labelledby="vertical-image-title"
+          className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl p-6 shadow-2xl backdrop:bg-black/60"
+        >
+          <h2 id="vertical-image-title" className="text-lg font-black text-slate-800">세로 이미지로 만들 PDF 선택</h2>
+          <p className="mt-2 text-sm text-slate-500">선택한 PDF의 슬라이드를 순서대로 세로로 이어 붙입니다.</p>
+          <div className="my-4 max-h-[50vh] overflow-y-auto space-y-2">
+            {verticalSources.map((source, index) => (
+              <label key={index} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3 cursor-pointer hover:bg-orange-50">
+                <input
+                  type="radio"
+                  name="vertical-pdf"
+                  checked={verticalSourceId === source.id}
+                  onChange={() => setVerticalSourceId(source.id)}
+                  className="accent-orange-500"
+                />
+                <span className="min-w-0 flex-1 break-words text-sm font-bold">{source.name}</span>
+                <span className="shrink-0 text-xs text-slate-500">{source.slides.length}장</span>
+              </label>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500">이미지가 길면 여러 PNG 파일로 나누어 저장됩니다.</p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" onClick={() => setShowVerticalDialog(false)} className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-bold">취소</button>
+            <button type="button" onClick={handleExportVerticalImage} disabled={!verticalSources.some((source) => source.id === verticalSourceId)} className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-bold text-white hover:bg-orange-600 disabled:opacity-50">확인</button>
+          </div>
+        </dialog>
+      )}
       <input
         ref={fileInputRef}
         type="file"
@@ -214,8 +272,8 @@ export function PreviewHeader() {
       </button>
       <button
         type="button"
-        onClick={handleExportVerticalImage}
-        disabled={displayedSlides.length === 0}
+        onClick={openVerticalDialog}
+        disabled={verticalSources.length === 0}
         className="flex items-center gap-1 bg-orange-500 text-white px-2 py-1 rounded-lg text-xs font-bold hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <Smartphone size={12} /> 세로이미지제작
@@ -240,7 +298,7 @@ export function PreviewHeader() {
         title="올려진 슬라이드를 순서대로 하나의 PDF 파일로 저장"
         className="flex items-center gap-1 bg-emerald-600 text-white px-2 py-1 rounded-lg text-xs font-bold hover:bg-emerald-700"
       >
-        <FileDown size={12} /> PDF
+        <FileDown size={12} /> PDF병합
       </button>
       <button
         type="button"

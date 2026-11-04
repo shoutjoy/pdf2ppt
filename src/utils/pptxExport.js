@@ -3,14 +3,14 @@
  */
 import { pptxDashType } from './shapeLineStyle';
 
-export async function exportSlidesToPptx(slides, fileName = `Slide_Master_${Date.now()}.pptx`) {
+export async function exportSlidesToPptx(slides, fileName = `Slide_Master_${Date.now()}.pptx`, onProgress = () => {}) {
   const PptxGenJS = window.PptxGenJS;
   if (!PptxGenJS) throw new Error('PptxGenJS가 로드되지 않았습니다.');
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_16x9';
   const hex = (c) => (c || '').toString().replace('#', '');
 
-  slides.forEach((slideData) => {
+  for (const [index, slideData] of slides.entries()) {
     const slide = pptx.addSlide();
     slide.addImage({
       data: slideData.baseImage,
@@ -80,6 +80,11 @@ export async function exportSlidesToPptx(slides, fileName = `Slide_Master_${Date
         }
       }
     });
-  });
+    onProgress(((index + 1) / slides.length) * 90, `슬라이드 처리 ${index + 1}/${slides.length}`);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  onProgress(95, 'PPTX 파일 압축 및 생성 중...');
+  await new Promise((resolve) => setTimeout(resolve, 0));
   await pptx.writeFile({ fileName });
+  onProgress(100, 'PPTX 파일 생성 완료');
 }

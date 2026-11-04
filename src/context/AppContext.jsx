@@ -12,6 +12,7 @@ export function AppProvider({ children }) {
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState(null);
   const [progress, setProgress] = useState(0);
+  const [exportProgress, setExportProgress] = useState(null);
   const [logs, setLogs] = useState([]);
   const [currentSlideIdx, setCurrentSlideIdx] = useState(0);
   const [selectedSlideIndices, setSelectedSlideIndices] = useState(new Set());
@@ -95,6 +96,8 @@ export function AppProvider({ children }) {
     setError,
     progress,
     setProgress,
+    exportProgress,
+    setExportProgress,
     logs,
     addLog,
     currentSlideIdx,

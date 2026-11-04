@@ -24,6 +24,7 @@ export function useConvert() {
       return;
     }
     try {
+      setError(null);
       setStatus('processing');
       setProgress(0);
       addLog('다중 PDF 변환 시작 (순서대로 병합)...');
@@ -86,34 +87,38 @@ export function useConvert() {
         file,
         name: file.name,
       }));
-      setUploadedFiles((prev) => [...prev, ...newEntries]);
-      setSourceOrder((prev) => [...prev, ...newEntries.map((e) => e.id)]);
-      setSelectedSourceIds((prev) => {
-        const next = new Set(prev);
-        newEntries.forEach((e) => next.add(e.id));
-        return next;
-      });
       try {
         setStatus('processing');
         addLog(`새 파일 ${newEntries.length}개 변환 중...`);
-        for (const entry of newEntries) {
-          const slideList = await pdfToSlides(entry.file, maskSettings);
-          setSlides((prev) => [
-            ...prev,
-            ...slideList.map((s) => ({ ...s, sourceFileId: entry.id })),
-          ]);
+        setError(null);
+        setProgress(0);
+        const addedSlides = [];
+        for (const [index, entry] of newEntries.entries()) {
+          const slideList = await pdfToSlides(entry.file, maskSettings, (p) =>
+            setProgress(Math.round((index * 100 + p) / newEntries.length))
+          );
+          addedSlides.push(...slideList.map((s) => ({ ...s, sourceFileId: entry.id })));
         }
+        // Commit only after every file succeeds, so a failed batch leaves no partial pages.
+        setUploadedFiles((prev) => [...prev, ...newEntries]);
+        setSourceOrder((prev) => [...prev, ...newEntries.map((e) => e.id)]);
+        setSelectedSourceIds((prev) => {
+          const next = new Set(prev);
+          newEntries.forEach((e) => next.add(e.id));
+          return next;
+        });
+        setSlides((prev) => [...prev, ...addedSlides]);
+        setProgress(100);
         setStatus('preview');
         addLog(`파일 ${newEntries.length}개 추가 완료`);
       } catch (err) {
         setError('PDF 처리 실패: ' + err.message);
         setStatus('error');
-        setUploadedFiles((prev) => prev.filter((f) => !newEntries.some((e) => e.id === f.id)));
-        setSourceOrder((prev) => prev.filter((id) => !newEntries.some((e) => e.id === id)));
       }
     },
     [
       setUploadedFiles,
+      setProgress,
       setSlides,
       setStatus,
       setError,
