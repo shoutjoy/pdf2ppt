@@ -12,6 +12,7 @@ import {
   Plus,
   Smartphone,
   FileArchive,
+  Send,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { usePTI } from '../hooks/usePTI';
@@ -22,6 +23,7 @@ import { exportSlidesToPptx } from '../utils/pptxExport';
 import { exportSlidesToPdf } from '../utils/pdfExport';
 import { exportSlidesToVerticalImage } from '../utils/verticalImageExport';
 import { exportSlidesToZipImage } from '../utils/zipImageExport';
+import { sendZipToAI2V } from '../utils/zipToAI2V';
 
 export function PreviewHeader() {
   const fileInputRef = useRef(null);
@@ -100,11 +102,11 @@ export function PreviewHeader() {
     };
     try {
       await new Promise((resolve) => setTimeout(resolve, 0));
-      await exportTask(onProgress);
-      onProgress(100, '파일 생성 완료 · 다운로드 요청됨');
+      const result = await exportTask(onProgress);
+      onProgress(100, result || '파일 생성 완료 · 다운로드 요청됨');
       await new Promise((resolve) => setTimeout(resolve, 250));
       setStatus('preview');
-      addLog(`${label} 파일 생성 완료.`);
+      addLog(result || `${label} 파일 생성 완료.`);
     } catch (err) {
       setError(err.message);
       setStatus('error');
@@ -144,6 +146,21 @@ export function PreviewHeader() {
     if (!displayedSlides.length) return;
     return runExport('ZIP이미지', (onProgress) =>
       exportSlidesToZipImage(displayedSlides, `Images_${Date.now()}`, onProgress));
+  };
+
+  const handleZipToAI2V = () => {
+    if (!displayedSlides.length) return;
+    const target = new URL('https://audioimage2video.onrender.com/');
+    target.searchParams.set('pdf2ppt', window.location.origin);
+    // 사용자 클릭 중에 먼저 탭을 열어 팝업 차단을 피한다.
+    const tab = window.open(target, '_blank');
+    if (!tab) {
+      setError('팝업을 허용한 후 zipToAI2V를 다시 눌러 주세요.');
+      setStatus('error');
+      return;
+    }
+    return runExport('zipToAI2V', (onProgress) =>
+      sendZipToAI2V(tab, target.origin, displayedSlides, onProgress));
   };
 
   const reset = () => {
@@ -284,6 +301,14 @@ export function PreviewHeader() {
         className="flex items-center gap-1 bg-amber-600 text-white px-2 py-1 rounded-lg text-xs font-bold hover:bg-amber-700"
       >
         <FileArchive size={12} /> ZIP이미지
+      </button>
+      <button
+        type="button"
+        onClick={handleZipToAI2V}
+        title="현재 슬라이드 이미지 ZIP을 Audio2Video의 Image / Video에 추가"
+        className="flex items-center gap-1 bg-teal-600 text-white px-2 py-1 rounded-lg text-xs font-bold hover:bg-teal-700"
+      >
+        <Send size={12} /> zipToAI2V
       </button>
       <button
         type="button"

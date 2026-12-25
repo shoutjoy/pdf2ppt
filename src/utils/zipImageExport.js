@@ -15,7 +15,7 @@ function canvasToBlob(canvas) {
   });
 }
 
-export async function exportSlidesToZipImage(slides, baseFileName = `Images_${Date.now()}`, onProgress = () => {}) {
+export async function createSlideImageZip(slides, baseFileName = `Images_${Date.now()}`, onProgress = () => {}) {
   if (!slides?.length) throw new Error('저장할 슬라이드가 없습니다.');
 
   const zip = new JSZip();
@@ -51,9 +51,14 @@ export async function exportSlidesToZipImage(slides, baseFileName = `Images_${Da
   const zipBlob = await zip.generateAsync({ type: 'blob' }, ({ percent }) =>
     onProgress(70 + percent * 0.29, `ZIP 파일 생성 ${Math.round(percent)}%`)
   );
-  const url = URL.createObjectURL(zipBlob);
+  return new File([zipBlob], `${baseName}.zip`, { type: 'application/zip' });
+}
+
+export async function exportSlidesToZipImage(slides, baseFileName, onProgress = () => {}) {
+  const file = await createSlideImageZip(slides, baseFileName, onProgress);
+  const url = URL.createObjectURL(file);
   const link = document.createElement('a');
-  link.download = `${baseName}.zip`;
+  link.download = file.name;
   link.href = url;
   link.click();
   onProgress(100, 'ZIP 파일 생성 완료');
