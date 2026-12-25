@@ -1,3 +1,4 @@
+import { SlideOverlay } from '../../components/SlideOverlay';
 import React, { useState, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
 import { LayoutGrid, Move } from 'lucide-react';
@@ -80,6 +81,7 @@ export function SlideMatrixView() {
         {displayedSlides.map((slide, index) => (
           <div
             key={index}
+            style={{ aspectRatio: `${slide.width || 1000} / ${slide.height || 562.5}` }}
             draggable
             onDragStart={(e) => handleDragStart(e, index)}
             onDragOver={(e) => handleDragOver(e, index)}
@@ -90,7 +92,7 @@ export function SlideMatrixView() {
               if (e.ctrlKey || e.metaKey) toggleSlideSelection(index);
               else setCurrentSlideIdx(index);
             }}
-            className={`relative aspect-video rounded-lg overflow-hidden border-2 cursor-pointer transition-all shrink-0 ${
+            className={`relative rounded-lg overflow-hidden border-2 cursor-pointer transition-all shrink-0 ${
               currentSlideIdx === index
                 ? 'border-indigo-500 ring-2 ring-indigo-300'
                 : selectedSlideIndices.has(index)
@@ -104,9 +106,10 @@ export function SlideMatrixView() {
               className="absolute inset-0 bg-contain bg-center bg-no-repeat bg-slate-800"
               style={{ backgroundImage: `url(${slide.baseImage})` }}
             />
-            <span className="absolute bottom-0 left-0 right-0 bg-black/70 text-white text-[10px] font-bold py-0.5 text-center">
+            <SlideOverlay slide={slide} index={index} />
+            {!slide.pageNumbers?.enabled && <span className="absolute bottom-0 left-0 right-0 bg-black/70 text-white text-[10px] font-bold py-0.5 text-center">
               {index + 1}
-            </span>
+            </span>}
           </div>
         ))}
       </div>

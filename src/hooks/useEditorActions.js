@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import { documentElementOnSlide, inheritOverlays, isDocumentElement, placeElement } from '../utils/slideLayout';
 import { useApp } from '../context/AppContext';
 
 export function useEditorActions() {
@@ -15,7 +16,7 @@ export function useEditorActions() {
 
   /** 현재 화면 슬라이드가 slides 배열의 몇 번째인지 (객체 참조 갱신 후에도 안정적으로 갱신) */
   const slideIndexInSlides = useMemo(() => {
-    const t = displayedSlides[currentSlideIdx];
+    const t = displayedSlides[Math.min(currentSlideIdx, displayedSlides.length - 1)];
     if (!t) return -1;
     return slides.findIndex((s) => s === t);
   }, [slides, displayedSlides, currentSlideIdx]);
@@ -33,7 +34,23 @@ export function useEditorActions() {
             : newElementsOrUpdater;
         const next = [...prev];
         next[idx] = { ...slideNow, elements: newElements };
-        return next;
+        const changedShared = newElements.filter((el) => isDocumentElement(el) && !oldElements.includes(el));
+        const removedShared = oldElements.filter((el) => isDocumentElement(el) && !newElements.some((item) => item.id === el.id));
+        if (!changedShared.length && !removedShared.length) return next;
+        const affected = new Set([...changedShared, ...removedShared].map((el) => el.id));
+        return next.map((slide, index) => {
+          if (index === idx) return slide;
+          const shared = new Map(changedShared.map((el) => [el.id, documentElementOnSlide(el, slideNow, slide)]));
+          const elements = [];
+          for (const el of slide.elements || []) {
+            if (!affected.has(el.id)) elements.push(el);
+            else if (shared.has(el.id)) {
+              elements.push(shared.get(el.id));
+              shared.delete(el.id);
+            }
+          }
+          return { ...slide, elements: [...elements, ...shared.values()] };
+        });
       });
     },
     [slideIndexInSlides, setSlides]
@@ -55,8 +72,7 @@ export function useEditorActions() {
         baseImage: canvas.toDataURL('image/png'),
         width: w,
         height: h,
-        elements: [],
-        sourceFileId: firstSourceId,
+        sourceFileId: refSlide?.sourceFileId ?? firstSourceId,
       };
       setSlides((prev) => {
         const next = [...prev];
@@ -65,7 +81,7 @@ export function useEditorActions() {
           insertAfter != null
             ? next.findIndex((s) => s === insertAfter) + 1
             : next.length;
-        next.splice(realIdx, 0, newSlide);
+        next.splice(realIdx, 0, inheritOverlays(newSlide, refSlide));
         return next;
       });
       setCurrentSlideIdx(index + 1);
@@ -102,27 +118,31 @@ export function useEditorActions() {
         opacity: 1,
         ...extra,
       };
-      const currentElements = displayedSlides[currentSlideIdx]?.elements || [];
-      updateCurrentSlideElements([...currentElements, newElement]);
+      updateCurrentSlideElements((elements) => [...elements, newElement]);
       setSelectedElementId(newElement.id);
     },
-    [displayedSlides, currentSlideIdx, updateCurrentSlideElements, setSelectedElementId]
+    [updateCurrentSlideElements, setSelectedElementId]
   );
 
   const addTextElement = useCallback(
-    () =>
+    (slide, position, isDocumentText = false) => {
+      const fontSize = Math.round(Math.min(slide.width || 1000, slide.height || 562.5) * 0.045);
+      const size = { w: fontSize * 6 + 8, h: fontSize * 1.35 + 4 };
       addElement('text', {
+        isDocumentText,
+        ...size,
+        position,
+        ...placeElement(slide, size, position),
         content: '텍스트 입력',
-        fontSize: 42,
+        fontSize,
         fontFamily: 'Malgun Gothic',
         color: '#1a1a1a',
         isBold: true,
         isItalic: false,
         isUnderline: false,
         bgColor: 'transparent',
-        w: 520,
-        h: 100,
-      }),
+      });
+    },
     [addElement]
   );
 

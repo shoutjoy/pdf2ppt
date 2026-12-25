@@ -3,21 +3,7 @@
  */
 import JSZip from 'jszip';
 
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    if (src?.startsWith('data:')) {
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('이미지 로드 실패'));
-      img.src = src;
-    } else {
-      img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('이미지 로드 실패'));
-      img.src = src || '';
-    }
-  });
-}
+import { drawSlideElements, loadImage } from './slideCanvas';
 
 function canvasToBlob(canvas) {
   return new Promise((resolve, reject) => {
@@ -51,6 +37,7 @@ export async function exportSlidesToZipImage(slides, baseFileName = `Images_${Da
     if (!ctx) throw new Error('캔버스를 사용할 수 없습니다.');
 
     ctx.drawImage(img, 0, 0, sw, sh);
+    await drawSlideElements(ctx, slide, i, 0, 0, sw, sh);
 
     const blob = await canvasToBlob(canvas);
     const num = String(i + 1).padStart(3, '0');

@@ -1,3 +1,4 @@
+import { elementsForExport, textLines } from './slideLayout';
 /**
  * 슬라이드 배열을 PPTX로 내보내기
  */
@@ -21,28 +22,32 @@ export async function exportSlidesToPptx(slides, fileName = `Slide_Master_${Date
     });
     const w = slideData.width || 1000;
     const h = slideData.height || 562.5;
-    (slideData.elements || []).forEach((el) => {
+    elementsForExport(slideData, index).forEach((el) => {
       const opts = {
+        rotate: el.rotation || 0,
+        transparency: Math.round(100 * (1 - (el.opacity ?? 1))),
         x: `${(el.x / w) * 100}%`,
         y: `${(el.y / h) * 100}%`,
         w: `${(el.w / w) * 100}%`,
         h: `${(el.h / h) * 100}%`,
       };
       if (el.type === 'text') {
-        slide.addText(String(el.content || ''), {
+        slide.addText(textLines(el).join('\n'), {
           ...opts,
-          fontSize: el.fontSize,
+          fontSize: (el.fontSize || 24) * 960 / w,
           bold: el.isBold,
           italic: el.isItalic,
           underline: el.isUnderline,
           color: hex(el.color || '#000000'),
+          ...(el.outlineColor && { outline: { color: hex(el.outlineColor), size: el.fontSize * 96 / w } }),
           fill:
             el.bgColor !== 'transparent'
               ? { color: hex(el.bgColor || '#ffffff') }
               : null,
           fontFace: el.fontFamily || 'Malgun Gothic',
-          align: 'center',
-          valign: 'middle',
+          align: el.align || 'left',
+          margin: [2, 4, 2, 4].map((padding) => padding * 960 / w),
+          valign: 'top',
         });
       } else if (el.type === 'image') {
         slide.addImage({ data: el.src, ...opts });

@@ -17,7 +17,7 @@ import {
   ChevronRight,
   ZoomIn,
   ZoomOut,
-  Move,
+  RotateCw,
   X,
   Crop,
 } from 'lucide-react';
@@ -27,13 +27,16 @@ import { SlideMatrixView } from '../slideOrder/SlideMatrixView';
 import { SlideMoveToTarget } from '../slideOrder/SlideMoveToTarget';
 import { LogPanel } from '../../components/LogPanel';
 import { SourceSidebar } from '../../components/SourceSidebar';
-import { FONT_FAMILIES } from '../../constants';
+import { SlideOverlay, TextContent } from '../../components/SlideOverlay';
+import { FontControls, PageNumberControls, PositionPicker } from './OverlayControls';
+import { placeElement, textLines } from '../../utils/slideLayout';
 import { SHAPE_BORDER_LINE_OPTIONS, svgStrokeDashArray } from '../../utils/shapeLineStyle';
 import { ReferenceImageUpload, CropModal, useCrop } from 'ImageCROP';
 
 export function EditorView() {
   const {
     displayedSlides,
+    setSlides,
     currentSlideIdx,
     setCurrentSlideIdx,
     viewMode,
@@ -50,6 +53,7 @@ export function EditorView() {
   const {
     insertBlankSlideAfter,
     deleteCurrentSlide,
+    addElement,
     addTextElement,
     addRectElement,
     addRoundedRectElement,
@@ -61,6 +65,8 @@ export function EditorView() {
   } = useEditorActions();
   const editorContainerRef = useRef(null);
   const slideViewportRef = useRef(null);
+  const propertiesRef = useRef(null);
+  const [corner, setCorner] = useState('top-left');
   const [referenceImagePanelOpen, setReferenceImagePanelOpen] = useState(false);
 
   const clampedIdx = Math.min(currentSlideIdx, Math.max(0, displayedSlides.length - 1));
@@ -97,37 +103,67 @@ export function EditorView() {
     return () => viewport.removeEventListener('wheel', handleWheel);
   }, [viewMode, displayedSlides.length, changeZoom, movePage]);
 
-  const handleReferenceCropCommitted = useCallback(
-    (dataUrl) => {
-      const el = {
-        id: Date.now() + Math.random(),
-        type: 'image',
-        x: 100,
-        y: 100,
-        w: 200,
-        h: 150,
-        src: dataUrl,
-        rotation: 0,
-        opacity: 1,
-      };
-      updateCurrentSlideElements((els) => [...els, el]);
-      setSelectedElementId(el.id);
+  const slideW = curSlide?.width ?? 1000;
+  const slideH = curSlide?.height ?? 562.5;
+  const insertImage = useCallback(async (src, isLogo = false) => {
+    const image = new Image();
+    image.src = src;
+    try {
+      await image.decode();
+      const ratio = Math.min(slideW * 0.18 / image.naturalWidth,
+        slideH * 0.14 / image.naturalHeight);
+      const size = { w: image.naturalWidth * ratio, h: image.naturalHeight * ratio };
+      addElement('image', { src, isLogo, ...size, ...placeElement(curSlide, size, isLogo ? corner : 'top-left') });
+      setViewMode('single');
       setReferenceImagePanelOpen(false);
-    },
-    [updateCurrentSlideElements, setSelectedElementId]
-  );
+    } catch {
+      addLog('이미지를 열 수 없습니다.');
+    }
+  }, [curSlide, corner, addElement, addLog, setViewMode, slideW, slideH]);
+
+  const uploadLogo = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+    const reader = new FileReader();
+    reader.onload = () => insertImage(reader.result, true);
+    reader.onerror = () => addLog('이미지를 읽을 수 없습니다.');
+    reader.readAsDataURL(file);
+  };
+
+  const updateNumbers = (changes) => {
+    setSlides((previous) => previous.map((slide) => ({
+      ...slide, pageNumbers: { ...slide.pageNumbers, ...changes },
+    })));
+  };
 
   useEffect(() => {
     if (currentSlideIdx >= displayedSlides.length && displayedSlides.length > 0) {
       setCurrentSlideIdx(displayedSlides.length - 1);
     }
   }, [displayedSlides.length, currentSlideIdx, setCurrentSlideIdx]);
-  const slideW = curSlide?.width ?? 1000;
-  const slideH = curSlide?.height ?? 562.5;
   const selectedElement = useMemo(
     () => curSlide?.elements?.find((el) => el.id === selectedElementId) || null,
     [curSlide, selectedElementId]
   );
+
+  useEffect(() => {
+    if (propertiesRef.current) propertiesRef.current.scrollTop = 0;
+  }, [selectedElementId]);
+
+  const updateSelected = (changes) => {
+    updateCurrentSlideElements((elements) => elements.map((el) => {
+      if (el.id !== selectedElementId) return el;
+      const next = { ...el, ...changes };
+      if (el.type === 'text') {
+        const size = next.fontSize || 24;
+        if (changes.fontSize && !el.manualWidth) next.w = Math.min(slideW, size * 6 + 8);
+        next.h = Math.max(next.h, size * 1.35 * textLines(next).length + 4);
+        if (next.position) Object.assign(next, placeElement(curSlide, next, next.position));
+      }
+      return next;
+    }));
+  };
 
   /** 슬라이드에 올린 이미지 요소 크롭 */
   const slideImageCropSourceRef = useRef(null);
@@ -204,113 +240,73 @@ export function EditorView() {
     onCancelSlideImageCropBase();
   }, [onCancelSlideImageCropBase]);
 
-  const getSlideScale = useCallback(() => {
-    const r = editorContainerRef.current?.getBoundingClientRect();
-    if (!r?.width) return { scaleX: 1, scaleY: 1 };
-    return { scaleX: slideW / r.width, scaleY: slideH / r.height };
-  }, [slideW, slideH]);
+  const beginTransform = (event, el, handle = 'move') => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedElementId(el.id);
+    const bounds = editorContainerRef.current.getBoundingClientRect();
+    const scaleX = slideW / bounds.width;
+    const scaleY = slideH / bounds.height;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const centerX = el.x + el.w / 2;
+    const centerY = el.y + el.h / 2;
+    const angle = (x, y) => Math.atan2((y - bounds.top) * scaleY - centerY,
+      (x - bounds.left) * scaleX - centerX);
+    const startAngle = angle(startX, startY);
+    const rotation = el.rotation || 0;
+    const radians = rotation * Math.PI / 180;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+    const horizontal = Number(handle.includes('e')) - Number(handle.includes('w'));
+    const vertical = Number(handle.includes('s')) - Number(handle.includes('n'));
 
-  const beginElementDrag = useCallback(
-    (e, el) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const startElX = el.x;
-      const startElY = el.y;
-      const { scaleX, scaleY } = getSlideScale();
-      const onMove = (m) => {
-        m.preventDefault();
-        const dx = (m.clientX - startX) * scaleX;
-        const dy = (m.clientY - startY) * scaleY;
-        updateCurrentSlideElements((elements) =>
-          elements.map((item) =>
-            item.id === el.id ? { ...item, x: startElX + dx, y: startElY + dy } : item
-          )
-        );
-      };
-      const onUp = (upEv) => {
-        upEv?.preventDefault?.();
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove, { passive: false });
-      window.addEventListener('mouseup', onUp);
-    },
-    [getSlideScale, updateCurrentSlideElements]
-  );
-
-  const beginElementResize = useCallback(
-    (e, el, handle) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const sx = el.x;
-      const sy = el.y;
-      const sw = el.w;
-      const sh = el.h;
-      const { scaleX, scaleY } = getSlideScale();
-      const minSize = 12;
-      const onMove = (m) => {
-        m.preventDefault();
-        const dx = (m.clientX - startX) * scaleX;
-        const dy = (m.clientY - startY) * scaleY;
-        updateCurrentSlideElements((elements) =>
-          elements.map((item) => {
-            if (item.id !== el.id) return item;
-            let x = sx;
-            let y = sy;
-            let w = sw;
-            let h = sh;
-            if (handle === 'se') {
-              w = Math.max(minSize, sw + dx);
-              h = Math.max(minSize, sh + dy);
-            } else if (handle === 'sw') {
-              const nw = Math.max(minSize, sw - dx);
-              x = sx + (sw - nw);
-              w = nw;
-              h = Math.max(minSize, sh + dy);
-            } else if (handle === 'ne') {
-              w = Math.max(minSize, sw + dx);
-              const nh = Math.max(minSize, sh - dy);
-              y = sy + (sh - nh);
-              h = nh;
-            } else if (handle === 'nw') {
-              const nw = Math.max(minSize, sw - dx);
-              const nh = Math.max(minSize, sh - dy);
-              x = sx + (sw - nw);
-              y = sy + (sh - nh);
-              w = nw;
-              h = nh;
-            } else if (handle === 'e') {
-              w = Math.max(minSize, sw + dx);
-            } else if (handle === 'w') {
-              const nw = Math.max(minSize, sw - dx);
-              x = sx + (sw - nw);
-              w = nw;
-            } else if (handle === 's') {
-              h = Math.max(minSize, sh + dy);
-            } else if (handle === 'n') {
-              const nh = Math.max(minSize, sh - dy);
-              y = sy + (sh - nh);
-              h = nh;
-            }
-            return { ...item, x, y, w, h };
-          })
-        );
-      };
-      const onUp = (upEv) => {
-        upEv?.preventDefault?.();
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove, { passive: false });
-      window.addEventListener('mouseup', onUp);
-    },
-    [getSlideScale, updateCurrentSlideElements]
-  );
+    const onMove = (move) => {
+      const dx = (move.clientX - startX) * scaleX;
+      const dy = (move.clientY - startY) * scaleY;
+      let changes;
+      if (handle === 'move') {
+        changes = { x: el.x + dx, y: el.y + dy, position: undefined };
+      } else if (handle === 'rotate') {
+        const delta = (angle(move.clientX, move.clientY) - startAngle) * 180 / Math.PI;
+        const degrees = Math.round(rotation + delta);
+        changes = { rotation: ((degrees + 540) % 360) - 180 };
+      } else {
+        // 회전된 요소의 로컬 축에서 크기를 계산하고 반대쪽 모서리를 고정한다.
+        let w = Math.max(12, el.w + horizontal * (dx * cos + dy * sin));
+        let h = Math.max(12, el.h + vertical * (dy * cos - dx * sin));
+        if (el.type === 'image' && horizontal && vertical) {
+          const scale = (w * el.w + h * el.h) / (el.w ** 2 + el.h ** 2);
+          w = el.w * scale;
+          h = el.h * scale;
+        }
+        const offsetX = horizontal * (w - el.w) / 2;
+        const offsetY = vertical * (h - el.h) / 2;
+        changes = {
+          w, h, position: undefined,
+          x: centerX + offsetX * cos - offsetY * sin - w / 2,
+          y: centerY + offsetX * sin + offsetY * cos - h / 2,
+        };
+      }
+      if (el.type === 'text' && changes.w) {
+        changes.manualWidth = true;
+        if (horizontal && vertical) {
+          changes.fontSize = Math.max(8, Math.min(320, Math.round((el.fontSize || 24) * changes.h / el.h)));
+        }
+      }
+      updateCurrentSlideElements((elements) => elements.map((item) =>
+        item.id === el.id ? { ...item, ...changes } : item));
+    };
+    const finish = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', finish);
+      window.removeEventListener('blur', finish);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', finish);
+    window.addEventListener('blur', finish);
+  };
 
   if (!displayedSlides.length) return null;
 
@@ -320,12 +316,15 @@ export function EditorView() {
       {/* Left: tools + history */}
       <div className="lg:col-span-1 flex flex-row lg:flex-col gap-2 p-2 overflow-x-auto lg:overflow-y-auto">
         <div className="bg-white p-2 rounded-xl border border-slate-200 flex flex-row lg:flex-col gap-1">
-          <p className="text-[9px] font-black text-slate-400 uppercase hidden lg:block">편집 도구</p>
+          <p className="text-[10px] font-bold text-slate-500 hidden lg:block">현재 페이지 편집</p>
           <button
-            onClick={addTextElement}
+            onClick={() => {
+              setViewMode('single');
+              addTextElement(curSlide, 'top-left');
+            }}
             className="p-2 rounded-lg hover:bg-slate-50 text-slate-500 flex flex-col items-center gap-0.5"
           >
-            <Type size={18} /> <span className="text-[8px] font-black">텍스트</span>
+            <Type size={18} /> <span className="text-xs font-bold">텍스트</span>
           </button>
           <div className="grid grid-cols-2 gap-0.5">
             <button onClick={addRectElement} className="p-1.5 rounded-lg hover:bg-slate-50" title="사각형">
@@ -359,9 +358,9 @@ export function EditorView() {
             type="button"
             onClick={() => setReferenceImagePanelOpen(true)}
             className="p-2 rounded-lg hover:bg-slate-50 flex flex-col items-center gap-0.5"
-            title="참고 이미지 업로드·크롭"
+            title="현재 페이지에 이미지 추가·크롭"
           >
-            <ImageIcon size={18} /> <span className="text-[8px] font-black">이미지</span>
+            <ImageIcon size={18} /> <span className="text-xs font-bold">이미지</span>
           </button>
         </div>
         <div className="bg-white p-2 rounded-xl border border-slate-200 flex-1 overflow-hidden flex flex-col min-h-0">
@@ -453,7 +452,7 @@ export function EditorView() {
               <div
                 key={idx}
                 onClick={() => setCurrentSlideIdx(idx)}
-                className={`cursor-pointer rounded-xl overflow-hidden border-2 mx-auto ${
+                className={`relative cursor-pointer rounded-xl overflow-hidden border-2 mx-auto ${
                   currentSlideIdx === idx ? 'border-indigo-500 ring-2 ring-indigo-400' : 'border-slate-600'
                 }`}
                 style={{
@@ -465,6 +464,7 @@ export function EditorView() {
                   className="w-full h-full bg-contain bg-center bg-no-repeat bg-slate-900"
                   style={{ backgroundImage: `url(${slide.baseImage})` }}
                 />
+                <SlideOverlay slide={slide} index={idx} />
               </div>
             ))}
           </div>
@@ -473,10 +473,10 @@ export function EditorView() {
         {viewMode === 'single' && (
           <div
             ref={slideViewportRef}
-            className="flex-1 min-h-[400px] flex items-center justify-center overflow-auto p-2 bg-slate-800/80 rounded-xl"
+            className="flex-1 min-h-[400px] flex items-center justify-center overflow-auto py-10 px-4 bg-slate-800/80 rounded-xl"
           >
             <div
-              className="relative bg-slate-900 rounded-xl overflow-hidden shadow-xl shrink-0"
+              className="relative bg-slate-900 rounded-xl shadow-xl shrink-0"
               style={{
                 transform: `scale(${editorZoom / 100})`,
                 transformOrigin: 'top center',
@@ -490,9 +490,10 @@ export function EditorView() {
                 className="absolute inset-0 bg-contain bg-center bg-no-repeat"
                 style={{
                   containerType: 'inline-size',
+                  borderRadius: 'inherit',
                   backgroundImage: curSlide?.baseImage ? `url(${curSlide.baseImage})` : undefined,
                 }}
-                onClick={() => setSelectedElementId(null)}
+                onMouseDown={() => setSelectedElementId(null)}
               >
                 {(curSlide?.elements || []).map((el) => {
                   const isSel = selectedElementId === el.id;
@@ -502,10 +503,6 @@ export function EditorView() {
                   return (
                     <div
                       key={el.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedElementId(el.id);
-                      }}
                       style={{
                         position: 'absolute',
                         left: `${(el.x / slideW) * 100}%`,
@@ -514,7 +511,7 @@ export function EditorView() {
                         height: `${(el.h / slideH) * 100}%`,
                         transform: `rotate(${Number(el.rotation ?? 0)}deg)`,
                         transformOrigin: 'center center',
-                        border: isSel ? '2px solid #6366f1' : 'none',
+                        outline: isSel ? '2px solid #6366f1' : 'none',
                         cursor: 'move',
                         boxSizing: 'border-box',
                         zIndex: isSel ? 50 : 10,
@@ -522,7 +519,7 @@ export function EditorView() {
                         WebkitUserSelect: 'none',
                         touchAction: 'none',
                       }}
-                      onMouseDown={(e) => beginElementDrag(e, el)}
+                      onMouseDown={(e) => beginTransform(e, el)}
                     >
                       <div
                         style={{
@@ -533,32 +530,12 @@ export function EditorView() {
                           alignItems: el.type === 'text' ? 'flex-start' : 'center',
                           justifyContent: el.type === 'text' ? 'flex-start' : 'center',
                           boxSizing: 'border-box',
-                          padding: el.type === 'text' ? '2px 4px' : 0,
+                          padding: 0,
                           minWidth: 0,
                           minHeight: 0,
                         }}
                       >
-                      {el.type === 'text' && (
-                        <div
-                          style={{
-                            fontSize: `clamp(11px, ${((el.fontSize || 24) / slideW) * 100}cqw, 320px)`,
-                            fontWeight: el.isBold ? 'bold' : 'normal',
-                            fontStyle: el.isItalic ? 'italic' : 'normal',
-                            color: el.color || '#000',
-                            fontFamily: el.fontFamily || 'Malgun Gothic',
-                            width: '100%',
-                            height: '100%',
-                            lineHeight: 1.35,
-                            wordBreak: 'keep-all',
-                            overflowWrap: 'break-word',
-                            whiteSpace: 'pre-wrap',
-                            overflow: 'hidden',
-                            pointerEvents: 'none',
-                          }}
-                        >
-                          {String(el.content || '')}
-                        </div>
-                      )}
+                      {el.type === 'text' && <TextContent element={el} slideWidth={slideW} />}
                       {el.type === 'image' && el.src && (
                         <img
                           src={el.src}
@@ -688,43 +665,49 @@ export function EditorView() {
                       </div>
                       {isSel && (
                         <>
+                          <button type="button" aria-label="회전" title="드래그하여 회전"
+                            className={handleStyle('-top-8 left-1/2 -translate-x-1/2', 'rounded-full p-1 cursor-grab text-indigo-600')}
+                            onMouseDown={(e) => beginTransform(e, el, 'rotate')}>
+                            <RotateCw size={14} />
+                          </button>
                           <div
                             className={handleStyle('-top-1.5 -left-1.5', 'w-3 h-3 cursor-nw-resize')}
-                            onMouseDown={(e) => beginElementResize(e, el, 'nw')}
+                            onMouseDown={(e) => beginTransform(e, el, 'nw')}
                           />
                           <div
                             className={handleStyle('-top-1.5 left-1/2 -translate-x-1/2', 'w-3 h-3 cursor-n-resize')}
-                            onMouseDown={(e) => beginElementResize(e, el, 'n')}
+                            onMouseDown={(e) => beginTransform(e, el, 'n')}
                           />
                           <div
                             className={handleStyle('-top-1.5 -right-1.5', 'w-3 h-3 cursor-ne-resize')}
-                            onMouseDown={(e) => beginElementResize(e, el, 'ne')}
+                            onMouseDown={(e) => beginTransform(e, el, 'ne')}
                           />
                           <div
                             className={handleStyle('top-1/2 -right-1.5 -translate-y-1/2', 'w-3 h-3 cursor-e-resize')}
-                            onMouseDown={(e) => beginElementResize(e, el, 'e')}
+                            onMouseDown={(e) => beginTransform(e, el, 'e')}
                           />
                           <div
                             className={handleStyle('-bottom-1.5 -right-1.5', 'w-3 h-3 cursor-se-resize')}
-                            onMouseDown={(e) => beginElementResize(e, el, 'se')}
+                            onMouseDown={(e) => beginTransform(e, el, 'se')}
                           />
                           <div
                             className={handleStyle('-bottom-1.5 left-1/2 -translate-x-1/2', 'w-3 h-3 cursor-s-resize')}
-                            onMouseDown={(e) => beginElementResize(e, el, 's')}
+                            onMouseDown={(e) => beginTransform(e, el, 's')}
                           />
                           <div
                             className={handleStyle('-bottom-1.5 -left-1.5', 'w-3 h-3 cursor-sw-resize')}
-                            onMouseDown={(e) => beginElementResize(e, el, 'sw')}
+                            onMouseDown={(e) => beginTransform(e, el, 'sw')}
                           />
                           <div
                             className={handleStyle('top-1/2 -left-1.5 -translate-y-1/2', 'w-3 h-3 cursor-w-resize')}
-                            onMouseDown={(e) => beginElementResize(e, el, 'w')}
+                            onMouseDown={(e) => beginTransform(e, el, 'w')}
                           />
                         </>
                       )}
                     </div>
                   );
                 })}
+                <SlideOverlay slide={curSlide} index={clampedIdx} numberOnly />
               </div>
             </div>
           </div>
@@ -733,13 +716,54 @@ export function EditorView() {
 
       {/* Right: properties + log */}
       <div className="lg:col-span-3 flex flex-col gap-2 overflow-hidden min-h-0">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 flex-1 overflow-y-auto">
-          {selectedElement ? (
+        <div className="bg-white p-4 rounded-xl border border-slate-200 flex-1 min-h-0 overflow-y-auto" ref={propertiesRef}>
+          <section className="space-y-3 border-b pb-4 mb-4">
+            <h2 className="text-sm font-bold text-slate-700">전체 페이지에 추가</h2>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center justify-center gap-1.5 rounded-lg bg-indigo-50 text-indigo-700 py-2.5 text-xs font-bold cursor-pointer hover:bg-indigo-100 focus-within:ring-2 ring-indigo-400">
+                <ImageIcon size={16} /> 로고 이미지 추가
+                <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only"
+                  aria-label="전체 페이지에 로고 추가" onChange={uploadLogo} />
+              </label>
+              <button type="button" className="flex items-center justify-center gap-1.5 rounded-lg bg-indigo-50 text-indigo-700 py-2.5 text-xs font-bold hover:bg-indigo-100"
+                onClick={() => {
+                  setViewMode('single');
+                  addTextElement(curSlide, corner, true);
+                }}>
+                <Type size={16} /> 텍스트 추가
+              </button>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-600">
+              <span className="shrink-0">추가 위치</span>
+              <PositionPicker cornersOnly value={corner} onChange={setCorner} label="추가 위치" />
+            </label>
+            <PageNumberControls slide={curSlide} onChange={updateNumbers}
+              compact={Boolean(selectedElement)} onOpen={() => setSelectedElementId(null)} />
+          </section>
+          {selectedElement && (
             <div className="space-y-3">
-              <p className="text-xs font-black text-slate-500 uppercase">선택된 요소</p>
-              <p className="text-[10px] text-slate-400">
-                타입: {selectedElement.type === 'text' ? '텍스트' : selectedElement.type === 'image' ? '이미지' : '도형'}
-              </p>
+              <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                <span className="text-slate-700">
+                  {selectedElement.type === 'text' ? '텍스트' : selectedElement.type === 'image' ? '이미지' : '도형'}
+                </span>
+                <span className="text-indigo-700">
+                  {selectedElement.isLogo || selectedElement.isDocumentText ? '전체 페이지에 적용' : '현재 페이지에 적용'}
+                </span>
+              </div>
+              {selectedElement.type === 'text' && (
+                <>
+                  <label className="block text-xs font-bold text-slate-500">내용</label>
+                  <textarea key={selectedElementId} autoFocus aria-label="텍스트 내용"
+                    value={selectedElement.content || ''}
+                    onFocus={(e) => { if (e.target.value === '텍스트 입력') e.target.select(); }}
+                    onChange={(e) => updateSelected({ content: e.target.value })}
+                    className="w-full p-2 border rounded-lg text-sm" rows={3} />
+                  <FontControls key={`font-${selectedElementId}`} value={selectedElement} onChange={updateSelected} />
+                </>
+              )}
+              {selectedElement.type !== 'shape' &&
+                <PositionPicker cornersOnly value="" onChange={(position) =>
+                  updateSelected({ ...placeElement(curSlide, selectedElement, position), position })} />}
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-[10px] font-bold text-slate-500 col-span-2">위치·크기 (슬라이드 좌표)</label>
                 <div>
@@ -752,7 +776,7 @@ export function EditorView() {
                       const x = Number(e.target.value);
                       if (Number.isNaN(x)) return;
                       updateCurrentSlideElements((els) =>
-                        els.map((it) => (it.id === selectedElementId ? { ...it, x } : it))
+                        els.map((it) => (it.id === selectedElementId ? { ...it, x, position: undefined } : it))
                       );
                     }}
                   />
@@ -767,7 +791,7 @@ export function EditorView() {
                       const y = Number(e.target.value);
                       if (Number.isNaN(y)) return;
                       updateCurrentSlideElements((els) =>
-                        els.map((it) => (it.id === selectedElementId ? { ...it, y } : it))
+                        els.map((it) => (it.id === selectedElementId ? { ...it, y, position: undefined } : it))
                       );
                     }}
                   />
@@ -782,7 +806,7 @@ export function EditorView() {
                       const w = Math.max(8, Number(e.target.value));
                       if (Number.isNaN(w)) return;
                       updateCurrentSlideElements((els) =>
-                        els.map((it) => (it.id === selectedElementId ? { ...it, w } : it))
+                        els.map((it) => (it.id === selectedElementId ? { ...it, w, position: undefined, manualWidth: true } : it))
                       );
                     }}
                   />
@@ -797,7 +821,7 @@ export function EditorView() {
                       const h = Math.max(8, Number(e.target.value));
                       if (Number.isNaN(h)) return;
                       updateCurrentSlideElements((els) =>
-                        els.map((it) => (it.id === selectedElementId ? { ...it, h } : it))
+                        els.map((it) => (it.id === selectedElementId ? { ...it, h, position: undefined } : it))
                       );
                     }}
                   />
@@ -884,117 +908,6 @@ export function EditorView() {
                     영역을 조절한 뒤 COMMIT CROP로 슬라이드 이미지를 바꿉니다.
                   </p>
                 </div>
-              )}
-              {selectedElement.type === 'text' && (
-                <>
-                  <label className="block text-xs font-bold text-slate-500">내용</label>
-                  <textarea
-                    key={selectedElementId}
-                    value={String(selectedElement.content || '')}
-                    onChange={(e) => {
-                      const content = e.target.value;
-                      updateCurrentSlideElements((els) =>
-                        els.map((it) => (it.id === selectedElementId ? { ...it, content } : it))
-                      );
-                    }}
-                    className="w-full p-2 border rounded-lg text-sm"
-                    rows={3}
-                  />
-                  <label className="block text-xs font-bold text-slate-500">폰트</label>
-                  <select
-                    value={selectedElement.fontFamily || 'Malgun Gothic'}
-                    onChange={(e) => {
-                      updateCurrentSlideElements((els) =>
-                        els.map((it) =>
-                          it.id === selectedElementId ? { ...it, fontFamily: e.target.value } : it
-                        )
-                      );
-                    }}
-                    className="w-full p-2 border rounded-lg text-sm"
-                  >
-                    {FONT_FAMILIES.map((f) => (
-                      <option key={f.value} value={f.value}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="block text-xs font-bold text-slate-500">글자 크기</label>
-                  <div className="flex gap-2 items-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateCurrentSlideElements((els) =>
-                          els.map((it) =>
-                            it.id === selectedElementId
-                              ? { ...it, fontSize: Math.max(8, (it.fontSize || 24) - 2) }
-                              : it
-                          )
-                        );
-                      }}
-                      className="p-2 rounded bg-slate-100"
-                    >
-                      -
-                    </button>
-                    <span className="font-bold">{selectedElement.fontSize ?? 24}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateCurrentSlideElements((els) =>
-                          els.map((it) =>
-                            it.id === selectedElementId
-                              ? { ...it, fontSize: (it.fontSize || 24) + 2 }
-                              : it
-                          )
-                        );
-                      }}
-                      className="p-2 rounded bg-slate-100"
-                    >
-                      +
-                    </button>
-                  </div>
-                  <label className="block text-xs font-bold text-slate-500 mt-2">굵게</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateCurrentSlideElements((els) =>
-                        els.map((it) =>
-                          it.id === selectedElementId ? { ...it, isBold: !it.isBold } : it
-                        )
-                      );
-                    }}
-                    className={`w-full py-2.5 rounded-lg text-sm font-black border-2 transition-colors ${
-                      selectedElement.isBold
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
-                    }`}
-                  >
-                    B 굵게
-                  </button>
-                  <label className="block text-xs font-bold text-slate-500 mt-2">글자 색</label>
-                  <div className="flex gap-2 items-center">
-                    <input
-                      type="color"
-                      aria-label="글자 색"
-                      className="h-10 w-full max-w-[120px] rounded-lg border border-slate-200 cursor-pointer p-1 bg-white"
-                      value={
-                        /^#[0-9A-Fa-f]{6}$/.test(String(selectedElement.color || '#000000').trim())
-                          ? String(selectedElement.color || '#000000').trim()
-                          : '#000000'
-                      }
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        updateCurrentSlideElements((els) =>
-                          els.map((it) =>
-                            it.id === selectedElementId ? { ...it, color: v } : it
-                          )
-                        );
-                      }}
-                    />
-                    <span className="text-[10px] text-slate-400 truncate" title={selectedElement.color || '#000000'}>
-                      {selectedElement.color || '#000000'}
-                    </span>
-                  </div>
-                </>
               )}
               {selectedElement.type === 'shape' && (
                 <>
@@ -1210,13 +1123,9 @@ export function EditorView() {
                 }}
                 className="w-full py-2 rounded-lg text-xs font-bold bg-red-50 text-red-600"
               >
-                요소 삭제
+                {selectedElement.isLogo ? '전체 페이지에서 로고 삭제' :
+                  selectedElement.isDocumentText ? '전체 페이지에서 텍스트 삭제' : '요소 삭제'}
               </button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center justify-center text-slate-400 py-8">
-              <Move size={40} />
-              <p className="text-xs font-bold mt-2">슬라이드에서 요소를 선택하세요</p>
             </div>
           )}
         </div>
@@ -1245,7 +1154,7 @@ export function EditorView() {
             >
               <X size={18} />
             </button>
-            <ReferenceImageUpload onCropCommitted={handleReferenceCropCommitted} className="rounded-2xl" />
+            <ReferenceImageUpload onCropCommitted={(src) => insertImage(src)} className="rounded-2xl" />
           </div>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { inheritOverlays } from '../utils/slideLayout';
 import { useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import { pdfToSlides } from '../utils/pdfProcess';
@@ -107,7 +108,10 @@ export function useConvert() {
           newEntries.forEach((e) => next.add(e.id));
           return next;
         });
-        setSlides((prev) => [...prev, ...addedSlides]);
+        setSlides((prev) => [
+          ...prev,
+          ...addedSlides.map((slide) => inheritOverlays(slide, prev[0])),
+        ]);
         setProgress(100);
         setStatus('preview');
         addLog(`파일 ${newEntries.length}개 추가 완료`);

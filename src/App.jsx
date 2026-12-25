@@ -1,3 +1,4 @@
+import { SlideOverlay } from './components/SlideOverlay';
 import React, { useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Layout, X, AlertCircle } from 'lucide-react';
@@ -166,20 +167,15 @@ function AppContent() {
               <div
                 className="relative bg-slate-900 shrink-0"
                 style={{
-                  width: '100%',
+                  width: `min(100%, calc((100vh - 2rem) * ${(displayedSlides[slideshowSlideIdx].width || 1000) / (displayedSlides[slideshowSlideIdx].height || 562.5)}))`,
                   maxWidth: '100%',
                   maxHeight: '100%',
                   aspectRatio: `${displayedSlides[slideshowSlideIdx]?.width || 1000}/${displayedSlides[slideshowSlideIdx]?.height || 562.5}`,
                 }}
               >
-                <div
-                  className="absolute inset-0 bg-contain bg-center bg-no-repeat"
-                  style={{
-                    backgroundImage: displayedSlides[slideshowSlideIdx]?.baseImage
-                      ? `url(${displayedSlides[slideshowSlideIdx].baseImage})`
-                      : undefined,
-                  }}
-                />
+                <div className="absolute inset-0 bg-contain bg-center bg-no-repeat"
+                  style={{ backgroundImage: `url(${displayedSlides[slideshowSlideIdx].baseImage})` }} />
+                <SlideOverlay slide={displayedSlides[slideshowSlideIdx]} index={slideshowSlideIdx} />
               </div>
             </div>
             <button
