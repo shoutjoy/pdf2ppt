@@ -43,6 +43,8 @@ export function EditorView() {
     selectedElementId,
     setSelectedElementId,
     versionHistory,
+    showLoadModal,
+    isSlideshowActive,
     addLog,
   } = useApp();
   const {
@@ -58,10 +60,42 @@ export function EditorView() {
     loadVersion,
   } = useEditorActions();
   const editorContainerRef = useRef(null);
+  const slideViewportRef = useRef(null);
   const [referenceImagePanelOpen, setReferenceImagePanelOpen] = useState(false);
 
   const clampedIdx = Math.min(currentSlideIdx, Math.max(0, displayedSlides.length - 1));
   const curSlide = displayedSlides[clampedIdx];
+
+  const changeZoom = useCallback((step) => {
+    setEditorZoom((zoom) => Math.max(50, Math.min(200, zoom + step)));
+  }, [setEditorZoom]);
+
+  const movePage = useCallback((step) => {
+    const next = clampedIdx + step;
+    if (next < 0 || next >= displayedSlides.length) return;
+    setCurrentSlideIdx(next);
+    setSelectedElementId(null);
+  }, [clampedIdx, displayedSlides.length, setCurrentSlideIdx, setSelectedElementId]);
+
+  useEffect(() => {
+    const viewport = slideViewportRef.current;
+    if (!viewport || !displayedSlides.length) return;
+
+    const handleWheel = (event) => {
+      if (!event.deltaY || event.shiftKey) return;
+      event.preventDefault();
+      const direction = Math.sign(event.deltaY);
+      if (event.ctrlKey) {
+        changeZoom(-direction * 10);
+      } else {
+        movePage(direction);
+      }
+    };
+
+    // React의 기본 wheel 리스너는 passive라 브라우저 확대를 막을 수 없다.
+    viewport.addEventListener('wheel', handleWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', handleWheel);
+  }, [viewMode, displayedSlides.length, changeZoom, movePage]);
 
   const handleReferenceCropCommitted = useCallback(
     (dataUrl) => {
@@ -132,6 +166,25 @@ export function EditorView() {
     executeCrop: executeSlideImageCrop,
     onCancelCrop: onCancelSlideImageCropBase,
   } = useCrop(slideCropOpts);
+
+  useEffect(() => {
+    if (viewMode !== 'single' || isSlideshowActive || showLoadModal ||
+        referenceImagePanelOpen || isSlideImageCropping) return;
+
+    const handleKeyDown = (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey ||
+          event.altKey || event.metaKey || event.shiftKey) return;
+      const target = event.target;
+      if (target.isContentEditable || target.closest?.('input, textarea, select')) return;
+
+      event.preventDefault();
+      movePage(event.key === 'ArrowLeft' ? -1 : 1);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [viewMode, isSlideshowActive, showLoadModal, referenceImagePanelOpen, isSlideImageCropping, movePage]);
 
   const openSlideImageCrop = useCallback(() => {
     if (selectedElement?.type !== 'image' || !selectedElement?.src?.startsWith('data:image')) {
@@ -351,11 +404,11 @@ export function EditorView() {
             </button>
           </div>
           <div className="flex items-center gap-1 border border-slate-200 rounded-lg">
-            <button onClick={() => setEditorZoom((z) => Math.max(50, z - 10))} className="p-1.5">
+            <button onClick={() => changeZoom(-10)} className="p-1.5">
               <ZoomOut size={14} />
             </button>
             <span className="px-2 text-xs font-bold">{editorZoom}%</span>
-            <button onClick={() => setEditorZoom((z) => Math.min(200, z + 10))} className="p-1.5">
+            <button onClick={() => changeZoom(10)} className="p-1.5">
               <ZoomIn size={14} />
             </button>
           </div>
@@ -374,7 +427,7 @@ export function EditorView() {
           </button>
           <button
             disabled={currentSlideIdx === 0}
-            onClick={() => setCurrentSlideIdx((i) => i - 1)}
+            onClick={() => movePage(-1)}
             className="p-1.5 rounded hover:bg-slate-100 disabled:opacity-30"
           >
             <ChevronLeft size={20} />
@@ -384,7 +437,7 @@ export function EditorView() {
           </span>
           <button
             disabled={currentSlideIdx === displayedSlides.length - 1}
-            onClick={() => setCurrentSlideIdx((i) => i + 1)}
+            onClick={() => movePage(1)}
             className="p-1.5 rounded hover:bg-slate-100 disabled:opacity-30"
           >
             <ChevronRight size={20} />
@@ -418,7 +471,10 @@ export function EditorView() {
         )}
 
         {viewMode === 'single' && (
-          <div className="flex-1 min-h-[400px] flex items-center justify-center overflow-auto p-2 bg-slate-800/80 rounded-xl">
+          <div
+            ref={slideViewportRef}
+            className="flex-1 min-h-[400px] flex items-center justify-center overflow-auto p-2 bg-slate-800/80 rounded-xl"
+          >
             <div
               className="relative bg-slate-900 rounded-xl overflow-hidden shadow-xl shrink-0"
               style={{
