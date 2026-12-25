@@ -13,6 +13,7 @@ import {
   Smartphone,
   FileArchive,
   Send,
+  ChevronDown,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { usePTI } from '../hooks/usePTI';
@@ -27,6 +28,10 @@ import { sendZipToAI2V } from '../utils/zipToAI2V';
 
 export function PreviewHeader() {
   const fileInputRef = useRef(null);
+  const hisFileInputRef = useRef(null);
+  const hisMenuRef = useRef(null);
+  const hisButtonRef = useRef(null);
+  const [hisMenuOpen, setHisMenuOpen] = useState(false);
   const verticalDialogRef = useRef(null);
   const [showVerticalDialog, setShowVerticalDialog] = useState(false);
   const [verticalSourceId, setVerticalSourceId] = useState(null);
@@ -55,11 +60,26 @@ export function PreviewHeader() {
   const {
     savePTIToIndexedDB,
     openLoadModal,
-    loadPTIFromIndexedDB,
     loadPTIFromFile,
     exportPTIFile,
   } = usePTI();
   const { saveVersion } = useEditorActions();
+
+  useEffect(() => {
+    if (!hisMenuOpen) return;
+    const closeOutside = (event) => {
+      if (!hisMenuRef.current?.contains(event.target)) setHisMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [hisMenuOpen]);
+
+  const hisActions = [
+    { icon: Save, label: 'hisSave', action: savePTIToIndexedDB },
+    { icon: FolderOpen, label: 'hisOpen · 저장 목록', action: openLoadModal },
+    { icon: Upload, label: 'hisOpen · 파일 선택', action: () => hisFileInputRef.current?.click() },
+    { icon: Download, label: 'hisExport', action: exportPTIFile },
+  ];
 
   const verticalSources = useMemo(() => {
     const groups = new Map();
@@ -233,46 +253,69 @@ export function PreviewHeader() {
         <Plus size={12} /> 파일추가
       </button>
       <input
-        type="text"
-        value={projectName}
-        onChange={(e) => setProjectName(e.target.value)}
-        placeholder="이름.his"
-        className="w-24 px-2 py-1 rounded border border-slate-200 text-xs"
+        ref={hisFileInputRef}
+        type="file"
+        accept=".his,.pti,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) loadPTIFromFile(file);
+          e.target.value = '';
+        }}
       />
-      <button
-        type="button"
-        onClick={savePTIToIndexedDB}
-        className="flex items-center gap-1 bg-violet-600 text-white px-2 py-1 rounded-lg text-xs font-bold"
-      >
-        <Save size={12} /> hisSave
-      </button>
-      <button
-        type="button"
-        onClick={openLoadModal}
-        className="flex items-center gap-1 bg-violet-500 text-white px-2 py-1 rounded-lg text-xs font-bold"
-      >
-        <FolderOpen size={12} /> hisOpen
-      </button>
-      <label className="flex items-center gap-1 bg-slate-600 text-white px-2 py-1 rounded-lg text-xs font-bold cursor-pointer">
-        <Upload size={12} /> hisOpen
+      <div className="flex items-center gap-2">
         <input
-          type="file"
-          accept=".his,.pti,application/json"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target?.files?.[0];
-            if (f) loadPTIFromFile(f);
-            e.target.value = '';
-          }}
+          type="text"
+          value={projectName}
+          onChange={(e) => setProjectName(e.target.value)}
+          placeholder="이름.his"
+          className="w-24 px-2 py-1 rounded border border-slate-200 text-xs"
         />
-      </label>
-      <button
-        type="button"
-        onClick={exportPTIFile}
-        className="flex items-center gap-1 bg-slate-500 text-white px-2 py-1 rounded-lg text-xs font-bold"
-      >
-        <Download size={12} /> hisExport
-      </button>
+        <div
+          ref={hisMenuRef}
+          className="relative"
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setHisMenuOpen(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && hisMenuOpen) {
+              setHisMenuOpen(false);
+              hisButtonRef.current?.focus();
+            }
+          }}
+        >
+          <button
+            ref={hisButtonRef}
+            type="button"
+            aria-expanded={hisMenuOpen}
+            aria-controls="his-actions"
+            onClick={() => setHisMenuOpen((open) => !open)}
+            className="flex items-center gap-1 bg-violet-600 text-white px-2 py-1 rounded-lg text-xs font-bold hover:bg-violet-700"
+          >
+            <Save size={12} /> HIS <ChevronDown size={14} />
+          </button>
+          <div
+            id="his-actions"
+            hidden={!hisMenuOpen}
+            className="absolute right-0 top-full z-[100] mt-1 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+          >
+            {hisActions.map(({ icon: Icon, label, action }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  setHisMenuOpen(false);
+                  hisButtonRef.current?.focus();
+                  action();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-700 hover:bg-violet-50 focus-visible:bg-violet-50"
+              >
+                <Icon size={14} className="text-violet-600" /> {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
       <button
         type="button"
         onClick={startSlideshow}
